@@ -7,7 +7,7 @@
 > reports one project's progress and projected finish to the operator.
 > **{{AGENT_NAME}}** is the managing agent; **{{OPERATOR}}** is the operator (the human this standard escalates to).
 >
-> Version: 1.4 ({{DATE}}) — §17 Platform mode: on a Trinity instance with Projects enabled the platform holds the project record and the same skills work against it (ruling R38); §0 gains `platform:`. 1.3 — §0 Configuration, one skill set for stand-alone agents and fleet orchestrators alike
+> Version: 1.4.1 ({{DATE}}) — §17 follows the platform's current task contract: owner is a person on the project or a role, agents are the task's agent; a run with no person in it never sets active or pending-verification, and failed verification goes back to todo; platform-tracked runs start through start_project_task as the project's mode allows; a person's own key is not platform mode; an imported GitHub epic with its own tasks is not matched as linked. 1.4 — §17 Platform mode: on a Trinity instance with Projects enabled the platform holds the project record and the same skills work against it (ruling R38); §0 gains `platform:`. 1.3 — §0 Configuration, one skill set for stand-alone agents and fleet orchestrators alike
 
 ## 0. Configuration
 
@@ -462,7 +462,7 @@ The completion lattice is the task's `status:` read as a lattice: **open** is an
 
 On a Trinity instance with **Projects** enabled, the platform owns the project record: its name and goal, who is on it, who can see it, the chats and rooms where the work happens, the shared log, the task list and the health. The six project skills stay the process and work against that record. Everything in §1–§16 is the **offline mode** and stays valid — Trinity is the upgrade, never the gate. Without Trinity, on an install without Projects, or with `platform: off` in §0, this section does nothing.
 
-**Detecting it** (every project skill, once per run): the `list_projects` tool answering `enabled: true`. `enabled: false`, or no such tool, means folder + GitHub mode. A refusal coded `external_audience` or `turn_unknown` means the conversation is not an internal one — the skills then use nothing from the platform and repeat no project detail.
+**Detecting it** (every project skill, once per run): the `list_projects` tool answering `enabled: true`, in a session that also has `start_project_task` — Trinity shows that tool only to an agent's own key; a session without it is a person's own key, and the skills make no platform write as that person. `enabled: false`, no `list_projects`, or no `start_project_task` means folder + GitHub mode. A refusal coded `external_audience` or `turn_unknown` means the conversation is not an internal one — the skills then use nothing from the platform and repeat no project detail.
 
 **Two kinds of platform project**, both marked by `platform_project: prj_…` in the charter envelope (§15):
 
@@ -474,22 +474,22 @@ On a Trinity instance with **Projects** enabled, the platform owns the project r
 | Log | epic and task comments (§7), **plus** one platform log entry per outcome | the platform's project log and task logs |
 | Workspace folder | unchanged (§15) | optional — files and drafts only; never `tasks/` or `log.md` |
 
-A project is matched to its platform record by `platform_project:`; lacking that line (or a visible charter), by the listed project whose tracker link is the epic URL.
+A project is matched to its platform record by `platform_project:`; lacking that line (or a visible charter), by the listed project whose tracker link is the epic URL and which has no tasks of its own. A project whose tracker link is the epic but which already has tasks is a GitHub epic imported in the Workspace (its tasks are a one-time copy of the sub-issues): it is not matched, and the steward asks a person which list is the registry.
 
 **Where each thing lives (platform-tracked):**
 
 | Concept (§16 column "Internal") | On the platform |
 |---|---|
 | Project record, goal | `get_project` — name, goal, status, steward, members, the latest log entries and open tasks |
-| Task | `list_project_tasks` / `create_project_task` — title, objective, definition of done, context, owner, assignee (`agent`), waiting-on |
-| Task status | `update_project_task` — the same six values as §16 |
+| Task | `list_project_tasks` / `create_project_task` — title, objective, definition of done, context, owner, assignee (`agent`), waiting-on. **Owner** is a person on the project (their work email, as `get_project` lists `members`) or `role:<id>` on an agent-stewarded project — anything else is refused, so a name or an agent is left out of owner and stated in context (`Accountable: …`); an agent doing the work is the `assignee` |
+| Task status | `update_project_task` — §16's six values plus `todo` (not started; the default for a new task). A turn with no person in it (a schedule, a platform wake) moves a task to `active` or `pending-verification` only as that task's own run; failed verification sends it back to `todo` with the reason, and a second send-back becomes `needs-decision` for a person |
 | Task comment thread (done claims, verification, dispatch receipts, relays, waiting-on, loop closed — §7) | `add_project_task_note`, same headings; a `note` sent with a move to `pending-verification` is the done claim |
 | Epic comment thread, steward updates | `add_project_log_entry` — `decision`, `deliverable`, `blocker`, `handoff` or `note`; **one entry per outcome, never one per run**. Task status changes are logged by the platform |
 | Current status | `set_project_health` — `on-track`, `at-risk` or `off-track`, with one line saying why |
 | What needs the steward | `get_steward_digest` — awaiting verification, blocked or waiting on a decision, untouched for a week, open asks, quiet, health update due |
 | A report, file, decision or ask on the project | `link_to_project` |
 
-**The lattice on the platform is the platform's, and it is §5's:** an agent moves a task to `pending-verification`; the steward agent or a person sets `done`; only a person reopens a done task. **Priority is a person's** — an agent's task starts at `p2`, and a different priority is stated in the task's context for a person to set (Invariant 2). **Members, visibility and the project's own status** (active, paused, done) are a person's too: the steward proposes a change through the needs-operator path and never works around a refusal.
+**The lattice on the platform is the platform's, and it is §5's:** an agent moves a task to `pending-verification`; the steward agent or a person sets `done` (never on work the steward did itself); only a person reopens a done task. **A platform-tracked task's run is started on the platform, not by chat:** the steward calls `start_project_task` as the project's mode allows — in Track a person starts every run, in Propose the call is a proposal a person approves, in Auto it starts. **Priority is a person's** — an agent's task starts at `p2`, and a different priority is stated in the task's context for a person to set (Invariant 2). **Members, visibility and the project's own status** (active, paused, done) are a person's too: the steward proposes a change through the needs-operator path and never works around a refusal.
 
 **Health, from the steward's review:** `on-track` — nothing blocked, nothing waiting on a decision, nothing stale; `at-risk` — a task is blocked, waiting on a decision, stale, or past the §12 age; `off-track` — a success criterion or a committed date can no longer be met without a decision. Set it when it changes, and when the digest says an update is due.
 

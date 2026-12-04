@@ -2,17 +2,18 @@
 name: project-intake
 description: Headless intake primitive — routes actionable items from any source (meetings, email, Slack, issue trackers) into the project's registry — GitHub Issues for an external project, the project's own tasks/ folder for an internal one (standard §16). Dedupes by meaning (not exact title), creates tasks with full anatomy (Objective / Definition of Done / Context / Validation), or records one-line state news (epic comment / log.md). Returns the task reference. Never interactive — called by other skills and crons.
 argument-hint: "--project=<slug> --title=\"...\" --source=\"<url-or-note>\" [--owner=<actor>] [--priority=p2] [--agent=<name>] [--waiting-on=<actor>] [--dod=\"item1|item2\"] [--objective=\"...\"] [--context=\"...\"] [--state-news]"
-allowed-tools: Bash, Read, Grep, mcp__trinity__list_projects, mcp__trinity__list_project_tasks, mcp__trinity__create_project_task, mcp__trinity__add_project_task_note, mcp__trinity__add_project_log_entry
+allowed-tools: Bash, Read, Grep, mcp__trinity__list_projects, mcp__trinity__get_project, mcp__trinity__list_project_tasks, mcp__trinity__create_project_task, mcp__trinity__add_project_task_note, mcp__trinity__add_project_log_entry
 user-invocable: false
 category: project-management
 requires:
   binaries: [git, gh]
 metadata:
   mirror: "abilities@97dc8a8 plugins/agent-dev/skills/project-intake"
-  version: "1.6.1"
+  version: "1.6.2"
   created: 2026-07-30
   author: add-project-management
   changelog:
+    - "1.6.2: Platform contract (Trinity Projects, ent#1165/#1322) — owner is sent only as a project member's work email or role:<id>, never the charter's owner name (the platform refused every default intake: invalid_owner); an accountable agent goes in assignee. Dedupe reads status all minus done, so a task awaiting verification is not duplicated. A session on a person's own key is platform mode off; an imported GitHub epic with its own tasks is not treated as linked. Patched in trinity-skills for the v0.5 line"
     - "1.6.1: Fix — the skill runner replaces every dollar-digit placeholder in a skill body with the invocation's arguments, so a run with arguments (project-init platform <slug>, project-status <slug>, --headless task/intake) broke the §0 resolver and the awk field reads: every config key resolved empty. Shell positionals are now ${1}/${2}, awk fields $(0)/$(2). Found 2026-10-10 by the deployed trinity-pm on the first platform import"
     - "1.6: Platform mode (ent#788, ruling R38): for a platform-tracked project on a Trinity instance with Projects enabled intake dedupes against the platform's task list and creates the task there, and state news lands in the project's shared log (linked projects: the epic comment plus one log entry). Without Trinity nothing changes"
     - "1.5: One lineage (ent#789): the standard is resolved at the repo root or at fleet/project-standard.md and its §0 Configuration supplies the label vocabulary by role — owner and priority labels are ${L_OWNER}<owner> / ${L_PRIORITY}pN (defaults unchanged); the epic's owner/priority defaults are read through the same prefixes"
@@ -65,13 +66,13 @@ This skill writes GitHub, not workspaces. If a caller hands it — or it hands a
 
 On a Trinity instance with Projects enabled, the platform holds the project record (ruling R38) and this skill works against it. Without Trinity, or where Projects is not enabled, nothing in this section applies and the skill runs exactly as written below.
 
-**Check once per run, after the standard is resolved.** `PLATFORM=$(cfg platform auto)`. Platform mode is **off** when that is `off`, or when this session has no `mcp__trinity__list_projects` tool. Otherwise call `mcp__trinity__list_projects`:
+**Check once per run, after the standard is resolved.** `PLATFORM=$(cfg platform auto)`. Platform mode is **off** when that is `off`, when this session has no `mcp__trinity__list_projects` tool, or when it has that tool but no `mcp__trinity__start_project_task` — Trinity shows that tool only to an agent's own key, so without it this session runs on a person's own key (a local session), and every platform write would be made as that person. Otherwise call `mcp__trinity__list_projects`:
 
 - `enabled: true` → **on**; its `projects` are the platform projects this agent works on.
-- `enabled: false` → **off** (an install without Projects, an unlicensed one, or a local session on a person's key). Say nothing; carry on in folder + GitHub mode.
+- `enabled: false` → **off** (an install without Projects, or an unlicensed one). Say nothing; carry on in folder + GitHub mode.
 - `enabled: false` with a `message` about internal conversations, or any project tool refusing with `code: external_audience` or `turn_unknown` → someone outside the company is in this conversation, or the platform cannot identify the turn: platform mode is off for the run, and no project detail read from the platform is repeated here.
 
-**Which projects are on the platform.** A project is on the platform when its charter envelope carries `platform_project: prj_…`, or — when the charter has no such line, or is not visible to this run — when a listed project's tracker link is the project's epic URL. It is one of two kinds:
+**Which projects are on the platform.** A project is on the platform when its charter envelope carries `platform_project: prj_…`, or — when the charter has no such line, or is not visible to this run — when a listed project's tracker link is the project's epic URL **and** that project has no tasks of its own (`mcp__trinity__list_project_tasks` with `status: all` is empty). A project whose tracker link is the epic but which already has tasks is a GitHub epic imported in the Workspace: its tasks are a one-time copy of the epic's sub-issues, so treating it as linked would leave two task lists. This run leaves such a project alone and works the epic as before; `/project-steward` names it for a person to decide. It is one of two kinds:
 
 - **Linked** — `tracking: external`. Tasks stay GitHub issues exactly as below; the platform carries the record people see in the Workspace, the shared log and the health.
 - **Platform-tracked** — `tracking: platform`, or a platform project with no charter and no tracker link into `$REGISTRY`. Its tasks are the platform's task list (`T-NNN`, the same fields as a §16 task file); there is no `tasks/` folder and no `log.md`. Reference: `<slug>/T-NNN`, the slug being the charter's folder, else the project name in kebab-case.
@@ -82,8 +83,8 @@ A platform-tracked project whose platform cannot be reached this run is skipped 
 
 - **Linked project** — the task path is unchanged (GitHub issue). `--state-news` posts the epic comment as written **and** one `mcp__trinity__add_project_log_entry` (`kind: note`, the same line), so the project's members see it.
 - **Platform-tracked project:**
-  - **Dedupe (Step 4):** the candidates are the titles from `mcp__trinity__list_project_tasks` (open is the default). Same two tests. Duplicate → `DUPLICATE:<slug>/T-NNN`.
-  - **Create (Steps 5–7):** one `mcp__trinity__create_project_task`, as in `/project-task`'s platform mode — `context` carries `Source: $SOURCE`; `--agent` → `assignee`; `--waiting-on` → `waiting_on` plus a `### Waiting on` note via `mcp__trinity__add_project_task_note`; a `--priority` other than p2 goes into `context` as `Requested priority: pN` (priority is a person's on the platform). Output `<slug>/T-NNN`.
+  - **Dedupe (Step 4):** the candidates are the titles from `mcp__trinity__list_project_tasks` with `status: all`, every task that is not `done` — the default open list leaves out tasks awaiting verification, which GitHub mode still sees as open issues. Same two tests. Duplicate → `DUPLICATE:<slug>/T-NNN`.
+  - **Create (Steps 5–7):** one `mcp__trinity__create_project_task`, as in `/project-task`'s platform mode — `context` carries `Source: $SOURCE`; `--agent` → `assignee`; `owner` follows `/project-task`'s platform rule — only a person `get_project` lists in `members` as `creator` or `member` (their work email) or `role:<id>` on an agent-stewarded project, else left out with `Accountable: <who>` in `context`. The charter's `owner:` default (the steward agent's name) is never sent as `owner`; an accountable agent goes in `assignee` when `--agent` is not given; `--waiting-on` → `waiting_on` plus a `### Waiting on` note via `mcp__trinity__add_project_task_note`; a `--priority` other than p2 goes into `context` as `Requested priority: pN` (priority is a person's on the platform). Output `<slug>/T-NNN`.
   - **`--state-news`:** one `mcp__trinity__add_project_log_entry` (`kind: note`). Output `PROJECT:<slug>`.
 
 This skill stays headless: a platform refusal is printed as `ERROR: <message>` and the run exits — never a task file instead.

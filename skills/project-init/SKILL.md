@@ -2,17 +2,18 @@
 name: project-init
 description: Create or adopt a long-term managed project per the project standard (PROJECT_STANDARD.md at the repo root, or fleet/project-standard.md on an orchestrator — its §0 block configures registry, label vocabulary and fleet hooks) — GitHub epic issue with idempotent label creation and a workspace carrying the project.md charter, at agent level (project_files/<slug>/) or, with --canon, as a shared project in the fleet's canon repo (projects/<slug>/ at the canon root — same charter, same epic, same steward; canon placement only decides who can read it). Use when starting a new multi-session project or bringing an existing project folder under management.
 argument-hint: "[project name | adopt <existing-folder> | platform <slug>] [--canon] [--internal] [--no-platform] [--dry-run]"
-allowed-tools: Bash, Read, Write, Edit, AskUserQuestion, mcp__trinity__list_projects, mcp__trinity__get_project, mcp__trinity__create_project, mcp__trinity__import_project
+allowed-tools: Bash, Read, Write, Edit, AskUserQuestion, mcp__trinity__list_projects, mcp__trinity__get_project, mcp__trinity__list_project_tasks, mcp__trinity__create_project, mcp__trinity__import_project
 user-invocable: true
 category: project-management
 requires:
   binaries: [git, gh]
 metadata:
   mirror: "abilities@06679ae plugins/agent-dev/skills/project-init"
-  version: "1.5.2"
+  version: "1.5.3"
   created: 2026-07-30
   author: add-project-management
   changelog:
+    - "1.5.3: Platform contract (Trinity Projects, ent#1235/#1322) — a session on a person's own key (no start_project_task tool; such a key now answers list_projects with enabled true) is platform mode off, so nothing is created as that person; a created or imported project starts not started and the summary says a person starts it; an imported GitHub epic with its own tasks is not matched as linked. Patched in trinity-skills for the v0.5 line"
     - "1.5.2: Trinity 1.0.0 truth sync (v1.0.0 ef8112ee8) — the projects.manage toggle lives in the agent Settings → Guardrails pane (Permissions to change itself) since the one-Settings-home redesign (ent#887–#891)"
     - "1.5.1: Fix — the skill runner replaces every dollar-digit placeholder in a skill body with the invocation's arguments, so a run with arguments (project-init platform <slug>, project-status <slug>, --headless task/intake) broke the §0 resolver and the awk field reads: every config key resolved empty. Shell positionals are now ${1}/${2}, awk fields $(0)/$(2). Found 2026-10-10 by the deployed trinity-pm on the first platform import"
     - "1.5: Platform mode (ent#788, ruling R38): on a Trinity instance with Projects enabled a new project is also created as a platform project (create_project — linked to the epic, or platform-tracked with --internal), and `platform <slug>` brings an existing folder project onto the platform in one import without rewriting it; the charter records platform_project. A refusal (no start-projects permission, no Projects) finishes in folder + GitHub mode and says what a person can do. Without Trinity nothing changes"
@@ -46,13 +47,13 @@ Bring a long-term project under standardized management: create its registry and
 
 On a Trinity instance with Projects enabled, the platform holds the project record (ruling R38) and this skill works against it. Without Trinity, or where Projects is not enabled, nothing in this section applies and the skill runs exactly as written below.
 
-**Check once per run, after the standard is resolved.** `PLATFORM=$(cfg platform auto)`. Platform mode is **off** when that is `off`, or when this session has no `mcp__trinity__list_projects` tool. Otherwise call `mcp__trinity__list_projects`:
+**Check once per run, after the standard is resolved.** `PLATFORM=$(cfg platform auto)`. Platform mode is **off** when that is `off`, when this session has no `mcp__trinity__list_projects` tool, or when it has that tool but no `mcp__trinity__start_project_task` — Trinity shows that tool only to an agent's own key, so without it this session runs on a person's own key (a local session), and every platform write would be made as that person. Otherwise call `mcp__trinity__list_projects`:
 
 - `enabled: true` → **on**; its `projects` are the platform projects this agent works on.
-- `enabled: false` → **off** (an install without Projects, an unlicensed one, or a local session on a person's key). Say nothing; carry on in folder + GitHub mode.
+- `enabled: false` → **off** (an install without Projects, or an unlicensed one). Say nothing; carry on in folder + GitHub mode.
 - `enabled: false` with a `message` about internal conversations, or any project tool refusing with `code: external_audience` or `turn_unknown` → someone outside the company is in this conversation, or the platform cannot identify the turn: platform mode is off for the run, and no project detail read from the platform is repeated here.
 
-**Which projects are on the platform.** A project is on the platform when its charter envelope carries `platform_project: prj_…`, or — when the charter has no such line, or is not visible to this run — when a listed project's tracker link is the project's epic URL. It is one of two kinds:
+**Which projects are on the platform.** A project is on the platform when its charter envelope carries `platform_project: prj_…`, or — when the charter has no such line, or is not visible to this run — when a listed project's tracker link is the project's epic URL **and** that project has no tasks of its own (`mcp__trinity__list_project_tasks` with `status: all` is empty). A project whose tracker link is the epic but which already has tasks is a GitHub epic imported in the Workspace: its tasks are a one-time copy of the epic's sub-issues, so treating it as linked would leave two task lists. This run leaves such a project alone and works the epic as before; `/project-steward` names it for a person to decide. It is one of two kinds:
 
 - **Linked** — `tracking: external`. Tasks stay GitHub issues exactly as below; the platform carries the record people see in the Workspace, the shared log and the health.
 - **Platform-tracked** — `tracking: platform`, or a platform project with no charter and no tracker link into `$REGISTRY`. Its tasks are the platform's task list (`T-NNN`, the same fields as a §16 task file); there is no `tasks/` folder and no `log.md`. Reference: `<slug>/T-NNN`, the slug being the charter's folder, else the project name in kebab-case.
@@ -68,7 +69,7 @@ A platform-tracked project whose platform cannot be reached this run is skipped 
 
 **When the platform says no.** `code: project_management_not_permitted`, or no `create_project` / `import_project` tool in this session: nothing was created on the platform. Finish in folder + GitHub mode and add to the summary: *"Not on the platform yet. An instance admin can allow this agent to start projects (agent Settings → Guardrails → Permissions to change itself), then run `/project-init platform <slug>`; or create or import it in Workspace → Projects — the next steward run links it."* Never retry, and never ask a person to add members or change who can see the project on the agent's behalf — those stay the owner's.
 
-Publishing a charter change follows the placement: commit at agent level, `/canon-publish` in the canon. The summary (Step 8) gains one line: `Platform:  <id> — linked | platform-tracked | not on the platform (<reason>)`.
+Publishing a charter change follows the placement: commit at agent level, `/canon-publish` in the canon. The summary (Step 8) gains one line: `Platform:  <id> — linked | platform-tracked | not on the platform (<reason>)`. A project an agent creates or imports starts **not started**: say in that line that a person presses Start on the project page before work on it begins.
 
 ## Process
 
